@@ -9,6 +9,7 @@ permissions:
   contents: write
 jobs:
   windows:
+    needs: math-tests
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -36,16 +37,6 @@ jobs:
           }
       - name: Test x86 client startup, outgoing movement, HUD and callback chains
         run: ctest --test-dir build -C Release --output-on-failure
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SvenBXTMovement-Windows-x86
-          path: build/Release/SvenBXTMovement.dll
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SvenBXTHudEdit-Windows-x86
-          path: build/Release/SvenBXTHudEdit.dll
-          if-no-files-found: error
       - name: Publish version release with separate DLL files
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -61,6 +52,23 @@ jobs:
             gh release create $tag build/Release/SvenBXTMovement.dll build/Release/SvenBXTHudEdit.dll --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { throw "Release publication failed" }
+      - name: Publish independent DLLs in nightly Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'nightly'
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag build/Release/SvenBXTMovement.dll build/Release/SvenBXTHudEdit.dll --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $tag build/Release/SvenBXTMovement.dll build/Release/SvenBXTHudEdit.dll --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'SvenBXT Addons Nightly' --prerelease --notes 'Independent experimental x86 DLLs. Install either addon or both. Runtime validation required.'
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Nightly release publication failed' }
+
+
   math-tests:
     runs-on: ubuntu-latest
     steps:
@@ -75,35 +83,3 @@ jobs:
           ./hudedit_tests
           c++ -std=c++17 -O2 -Wall -Wextra -pedantic -Isrc tests/hudedit_regions_tests.cpp -o hudedit_regions_tests
           ./hudedit_regions_tests
-  nightly:
-    name: Publish independent DLLs in nightly Release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [windows, math-tests]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: svenbxt-addons-nightly
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: SvenBXT*-Windows-x86
-          path: dist
-          merge-multiple: true
-      - name: Create/update release with both individual DLLs
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          test -s dist/SvenBXTMovement.dll
-          test -s dist/SvenBXTHudEdit.dll
-          if gh release view nightly --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload nightly dist/SvenBXTMovement.dll dist/SvenBXTHudEdit.dll --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create nightly dist/SvenBXTMovement.dll dist/SvenBXTHudEdit.dll \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "SvenBXT Addons Nightly" --prerelease \
-              --notes "Independent experimental x86 DLLs. Install either addon or both. Runtime validation required."
-          fi
